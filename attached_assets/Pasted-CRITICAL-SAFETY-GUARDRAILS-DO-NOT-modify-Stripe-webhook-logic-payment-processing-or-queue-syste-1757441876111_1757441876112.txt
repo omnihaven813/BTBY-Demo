@@ -1,0 +1,49 @@
+CRITICAL SAFETY GUARDRAILS:
+- DO NOT modify Stripe webhook logic, payment processing, or queue systems
+- DO NOT change database schema or migration files
+- DO NOT modify authentication flows (Supabase/Clerk)  
+- ONLY modify the /api/story/start endpoint for better error handling
+- ONLY add logging and validation - no behavioral changes to story generation
+- Test each change incrementally
+
+OBJECTIVE: Fix the "Failed to save order" error in story creation by adding proper error handling and diagnostics to the /api/story/start endpoint.
+
+STEPS TO EXECUTE:
+
+1. **First, examine the current /api/story/start endpoint in server/routes.ts**
+   - Look for the POST "/api/story/start" route handler
+   - Identify where "Failed to save order" error might be coming from
+
+2. **Add comprehensive error logging to server/routes.ts**
+   - Wrap the entire /api/story/start handler in a try-catch
+   - Add detailed logging for each step of the process
+   - Log the exact error that's causing the 500 status
+   - Log user authentication status and form data received
+
+3. **Enhance error responses**
+   - Return more specific error messages instead of generic "Failed to save order"
+   - Include error codes and correlation IDs for debugging
+   - Ensure errors are properly caught and not leaking sensitive information
+
+4. **Add input validation logging**
+   - Log the validated story form data before saving
+   - Log the user context and session information
+   - Verify all required fields are present
+
+5. **Improve database error handling**
+   - Add specific error handling for database operations
+   - Log database constraint violations or connection issues
+   - Provide clear error messages for different failure scenarios
+
+EXPECTED OUTCOME:
+- The story creation should work without errors
+- If errors occur, they should be properly logged with specific details
+- User should see helpful error messages instead of generic failures
+- No existing functionality should be broken
+
+VALIDATION:
+After implementing, test by:
+1. Completing the story wizard form
+2. Clicking "Create My Story" 
+3. Verify either success (redirect to story output) or clear error message
+4. Check server logs for detailed error information if issues persist

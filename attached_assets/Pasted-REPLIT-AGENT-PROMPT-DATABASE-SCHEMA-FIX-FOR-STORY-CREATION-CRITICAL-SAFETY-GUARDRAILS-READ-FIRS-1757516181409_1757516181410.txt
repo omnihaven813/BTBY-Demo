@@ -1,0 +1,57 @@
+REPLIT AGENT PROMPT - DATABASE SCHEMA FIX FOR STORY CREATION
+
+CRITICAL SAFETY GUARDRAILS - READ FIRST:
+
+DO NOT modify Stripe webhook logic, payment processing, or queue systems
+DO NOT change database schema or story generation internals
+DO NOT break existing working authentication flows during transition
+PRESERVE all current API endpoints and their behavior
+TEST each change incrementally
+CONTEXT - WHERE WE ARE NOW:
+This is a production Bedtime by You app with:
+
+Working Supabase + Clerk dual auth (switching to Clerk)
+Working story wizard form at /story-wizard
+Working payment flows and subscription system
+Working story generation pipeline
+Current issue: Database constraint violations in /api/story/start
+THE CRITICAL ISSUE:
+Story creation is failing with "DB_SCHEMA_ERROR" - null constraint violations when inserting story orders. The error shows multiple fields are null that shouldn't be, preventing ANY story creation from working.
+
+OBJECTIVE:
+Fix the database insertion in /api/story/start to handle missing required fields with safe defaults, ensuring story creation succeeds and users reach the progress page.
+
+REQUIRED FIXES:
+
+Analyze the database schema in shared/schema.ts and identify all NOT NULL columns in the storyOrders table
+
+Update /api/story/start to provide safe defaults for any missing required fields:
+
+Use the existing STORY_ORDER_SAFE_DEFAULTS pattern already in the code
+Ensure every NOT NULL database field has a valid value
+Add proper validation before database insertion
+Enhance error handling to provide meaningful user feedback instead of raw database errors
+
+Preserve the existing async flow - don't change the redirect to /story-output or progress tracking
+
+SUCCESS CRITERIA:
+
+Story creation completes successfully without database errors
+Users are redirected to /story-output page as expected
+Progress tracking and auto-redirect on completion work
+All existing functionality remains intact
+Error messages are user-friendly
+FILES TO FOCUS ON:
+
+server/routes.ts (the /api/story/start endpoint)
+shared/schema.ts (database schema reference)
+Do not modify the wizard form or progress page unless absolutely necessary
+TESTING:
+After changes, verify:
+
+Story wizard form submission succeeds
+Database insertion completes without errors
+User reaches progress page
+Story appears in their library when complete
+Apply these changes incrementally and test each step. The goal is to eliminate the database constraint violations while maintaining all existing functionality.
+

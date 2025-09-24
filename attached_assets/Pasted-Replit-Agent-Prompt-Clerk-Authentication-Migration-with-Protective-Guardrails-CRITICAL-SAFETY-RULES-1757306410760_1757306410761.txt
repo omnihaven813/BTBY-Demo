@@ -1,0 +1,141 @@
+Replit Agent Prompt: Clerk Authentication Migration with Protective Guardrails
+CRITICAL SAFETY RULES - READ FIRST:
+
+Before making ANY changes:
+
+DO NOT modify database schema, queues, Stripe logic, or story generation internals unless explicitly required for Clerk integration
+PRESERVE all existing business logic for story creation, payment processing, and content generation
+MAINTAIN backwards compatibility - existing story URLs and access must continue working
+DO NOT change the core application flow - only replace authentication components
+BACKUP approach: Keep Supabase as fallback during transition (gradual migration)
+OBJECTIVE:
+Replace the current dual authentication system (Supabase + custom sessions) with Clerk authentication while preserving all existing functionality and maintaining zero downtime.
+
+CURRENT SYSTEM ANALYSIS:
+
+App has dual auth: Supabase (server/auth.ts, server/supabaseAuth.ts) + custom sessions
+Payment flow: Stripe → webhooks → user creation → story association
+Story access: Currently tied to user IDs from multiple auth systems
+Frontend: React with manual auth state management in AuthContext.tsx
+IMPLEMENTATION PLAN:
+
+Phase 1: Clerk Setup & Configuration
+
+Install Clerk packages:
+
+npm install @clerk/clerk-react @clerk/nextjs @clerk/backend
+Create Clerk configuration:
+
+Add Clerk environment variables to .env
+Set up Clerk dashboard with appropriate settings
+Configure magic link and social login options
+Phase 2: Backend Clerk Integration
+
+Create new auth middleware (server/clerkAuth.ts):
+
+Replace getUserFromBearer function with Clerk equivalent
+Maintain same function signature for compatibility
+Add webhook handler for Clerk user events
+Update user management:
+
+Modify user creation in webhooks to use Clerk user IDs
+Create user mapping system (Clerk ID ↔ internal user ID) for transition
+Ensure story order association continues working
+Phase 3: Frontend Migration
+
+Replace AuthContext.tsx with Clerk provider:
+
+Wrap app in <ClerkProvider>
+Update auth hooks and components
+Replace login modals with Clerk components
+Update authentication flows:
+
+Replace magic link system with Clerk's
+Update post-checkout page to use Clerk sign-up
+Maintain guest access option
+Phase 4: Route Protection & Access Control
+
+Update protected routes:
+
+Replace current auth guards with Clerk's
+Ensure story access remains properly restricted
+Update admin panel authentication
+Maintain API compatibility:
+
+Keep existing API response formats
+Ensure story download links continue working
+Preserve account linking functionality
+SPECIFIC FILES TO MODIFY:
+
+Backend Changes:
+
+server/auth.ts → Replace with Clerk auth functions
+server/routes.ts → Update auth middleware calls (lines using getUserFromBearer)
+server/supabaseAuth.ts → Keep as fallback, mark deprecated
+server/webhookStorage.ts → Add Clerk user ID handling
+Frontend Changes:
+
+client/src/contexts/AuthContext.tsx → Replace with Clerk provider
+client/src/components/login-modal.tsx → Replace with Clerk components
+client/src/pages/account.tsx → Update to use Clerk user management
+client/src/pages/post-checkout.tsx → Integrate Clerk sign-up flow
+PROTECTIVE MEASURES:
+
+Gradual Migration Strategy:
+
+Phase 1: Add Clerk alongside existing auth (dual system temporarily)
+Phase 2: Route new users through Clerk, existing users through old system
+Phase 3: Migrate existing users to Clerk
+Phase 4: Remove old auth system
+Fallback Mechanisms:
+
+Keep Supabase client active during transition
+Maintain old auth routes with deprecation warnings
+Add environment flag to toggle between systems
+Data Integrity:
+
+Create user ID mapping table for transition
+Ensure all existing story associations remain intact
+Add migration scripts for user data
+Testing Requirements:
+
+Test existing story access after migration
+Verify payment flow continues working
+Ensure download links remain functional
+Test admin panel access
+ENVIRONMENT VARIABLES NEEDED:
+
+# Add to .env
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+CLERK_SECRET_KEY=sk_test_...
+CLERK_WEBHOOK_SECRET=whsec_...
+# Keep existing during transition
+SUPABASE_URL=https://...
+SUPABASE_ANON_KEY=eyJ...
+SUCCESS CRITERIA:
+
+✅ New users can sign up and access stories via Clerk
+✅ Existing users can continue accessing their stories
+✅ Payment flow works end-to-end with Clerk user creation
+✅ Admin panel authentication works
+✅ No broken story links or lost user data
+✅ Story generation and download functionality unchanged
+ROLLBACK PLAN:
+If issues arise, immediately:
+
+Set environment flag to revert to Supabase auth
+Restore original auth middleware
+Keep Clerk integration code but inactive
+POST-MIGRATION CLEANUP:
+Only after successful migration and testing:
+
+Remove Supabase auth dependencies
+Clean up old authentication routes
+Remove dual auth complexity
+Update documentation
+FINAL INSTRUCTION TO AGENT:
+Implement this migration incrementally, testing each phase before proceeding. Focus on maintaining existing functionality while gradually introducing Clerk components. Do not remove any existing authentication code until Clerk is fully functional and tested.
+
+
+Scroll to latest
+Assistant mode

@@ -1,0 +1,134 @@
+Paste this to the Replit agent (one Build-mode prompt)
+Before sending:
+- Do NOT change database schema, queues, Stripe logic, or story generation internals.
+- Only edit `server/routes.ts`. Small, minimal diffs only.
+- Comment the changes and report exactly what you changed (file + lines).
+- If unclear, STOP and ask.
+
+Task: Make POST `/api/story/start` resilient to NOT NULL (23502) DB errors without changing schema.
+
+Scope: `server/routes.ts` only.
+
+1) Build a minimal `insertData` that excludes `userId` (we attach later) and only includes core fields:
+   const insertData: any = {
+     status: "pending",              // use an allowed enum that exists in our table
+     formJson: data,                 // JSON payload column (use the correct name from our schema)
+     stripeSessionId: sessionId ?? null // include only if column exists
+   };
+
+2) Perform the insert in a try/catch. If it throws:
+   - If `e.code === '23502'` (NOT NULL violation), capture the offending column name from `e.column` or by parsing `e.detail`, set a safe default from a small map, and retry the insert **once**.
+   - If the retry fails or code isn’t 23502, return DB_WRITE_FAILED with details.
+
+Add above the handler a tiny SAFE_DEFAULTS map for common required columns. Keep it small and non-invasive; only set if Postgres explicitly complains about that column.
+
+Example snippet to add inside the route (adjust names to match your file):
+
+```ts
+// put this near the top of the file or just above the handler
+const STORY_ORDER_SAFE_DEFAULTS: Record<string, any> = {
+  // enums: use an actually-valid value in your schema
+  status: "pending",
+  storyLength: "medium",
+  storyType: "single",
+  educationalTheme: "none",
+  voiceType: "rachel",
+  // numbers
+  maxRevisions: 3,
+  revisionsUsed: 0
+};
+
+function pickOffendingColumn(err: any): string | null {
+  if (err?.column) return String(err.column);
+  const d = String(err?.detail || "");
+  // try to extract: 'null value in column "foo" violates not-null constraint'
+  const m = d.match(/column\s+"([^"]+)"/i);
+  return m ? m[1] : null;
+}
+
+// --- INSERT with one-time 23502 self-heal ---
+let createdOrderId: string | null = null;
+try {
+  const created = await db.insert(storyOrders)
+    .values(insertData)
+    .returning({ id: storyOrders.id });
+  createdOrderId = created?.[0]?.id ?? null;
+  console.log("[story/start] insert ok", { correlationId, orderId: createdOrderId });
+} catch (e: any) {
+  if (e?.code === "23502") {
+    const col = pickOffendingColumn(e);
+    console.warn("[story/start] not-null violation", { correlationId, column: col });
+    if (col && STORY_ORDER_SAFE_DEFAULTS.hasOwnProperty(col)) {
+      // add a safe default for that missing required column and retry once
+      (insertData as any)[col] = STORY_ORDER_SAFE_DEFAULTS[col];
+      try {
+        const created2 = await db.insert(storyOrders)
+          .values(insertData)
+          .returning({ id: storyOrders.id });
+        createdOrderId = created2?.[0]?.id ?? null;
+        console.log("[story/start] insert ok after default", { correlationId, orderId: createdOrderId, column: col });
+      } catch (e2: any) {
+        console.error("[story/start] insert failed after default", { correlationId, column: col, code: e2?.code, detail: e2?.detail, constraint: e2?.constraint });
+        return res.status(500).json({
+          ok: false,
+          code: "DB_WRITE_FAILED",
+          correlationId,
+          message: "Failed to save order.",
+          dbError: { code: e2?.code ?? null, detail: e2?.detail ?? null, constraint: e2?.constraint ?? null, column: col }
+        });
+      }
+    } else {
+      // we don't have a default for that column—report clearly
+      return res.status(500).json({
+        ok: false,
+        code: "DB_WRITE_FAILED",
+        correlationId,
+        message: "Failed to save order.",
+        dbError: { code: e?.code ?? null, detail: e?.detail ?? null, constraint: e?.constraint ?? null, column: col }
+      });
+    }
+  } else {
+    console.error("[story/start] DB insert failed", { correlationId, message: e?.message, code: e?.code, detail: e?.detail, constraint: e?.constraint });
+    return res.status(500).json({
+      ok: false,
+      code: "DB_WRITE_FAILED",
+      correlationId,
+      message: "Failed to save order.",
+      dbError: { code: e?.code ?? null, detail: e?.detail ?? null, constraint: e?.constraint ?? null }
+    });
+  }
+}
+
+
+Best-effort attach (non-blocking):
+
+If user?.id && createdOrderId → upsert into users and UPDATE storyOrders SET userId=user.id WHERE id=createdOrderId.
+
+Wrap in try/catch and do NOT fail the request if this attach step errors.
+
+Enqueue as before. On success:
+return res.status(200).json({ ok: true, correlationId, orderId: createdOrderId, jobId });
+
+Report:
+
+The exact lines added/changed in server/routes.ts.
+
+Which column name was auto-defaulted if the self-heal path triggers.
+
+
+---
+
+### Why this is the right move
+
+- We’re not changing your schema or auth.  
+- We eliminate the last class of insert failures (**missing NOT NULL column**) with a one-time, targeted retry.  
+- If a column we didn’t anticipate is required, the response now **explicitly returns the column name** so we can add one more safe default (worst case, one more tiny edit).
+
+### What you should do after the patch
+
+1) Hard-reload the wizard (disable cache).  
+2) Click **Create My Story**.  
+3) Look at the **Network → /api/story/start** response:  
+   - **200** → you’re done 🎉  
+   - **500 DB_WRITE_FAILED** with `{ dbError: { column: '...' } }` → send me that column name; I’ll give you the one-liner to add to `STORY_ORDER_SAFE_DEFAULTS`.  
+   - **502 QUEUE_ENQUEUE_FAILED** → we’ll add a tiny enqueue retry (or check `REDIS_URL`).

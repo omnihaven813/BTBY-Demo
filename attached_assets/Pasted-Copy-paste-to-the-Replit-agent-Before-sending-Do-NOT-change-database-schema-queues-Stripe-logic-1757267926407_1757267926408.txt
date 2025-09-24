@@ -1,0 +1,86 @@
+Copy-paste to the Replit agent
+Before sending:
+- Do NOT change database schema, queues, Stripe logic, or story generation internals.
+- Only edit the files I explicitly list. Small, minimal diffs only.
+- Comment changes and report exactly what you changed (file + lines).
+- If unclear, STOP and ask.
+
+Task: Fix FK violation when creating story orders by ensuring the app user exists before inserting into `story_orders`.
+
+Scope: `server/routes.ts` ONLY (and imports from `@shared/schema`).
+
+1) Import the `users` table from `@shared/schema` (if not already imported).
+
+2) Inside POST `/api/story/start`, **before** building `insertData` / inserting into `story_orders`:
+   - If an authenticated user is present (from `getUserFromBearer(req)` or equivalent), **upsert** them into the app `users` table using their auth `id` and `email`.
+   - Upsert means: insert `{ id, email }` and on conflict on `id` do nothing (or update email if you prefer).
+
+Pseudo-code to insert (Drizzle example; adjust to project style):
+
+```ts
+// ensure app user exists if we have an auth user
+if (user?.id) {
+  try {
+    // upsert into app users table so FK on story_orders.user_id will pass
+    await db
+      .insert(users)
+      .values({ id: user.id, email: user.email ?? null })
+      .onConflictDoNothing({ target: users.id }); // or equivalent in your Drizzle version
+    console.log("[story/start] ensureUser ok", { userId: user.id });
+  } catch (e) {
+    console.error("[story/start] ensureUser failed", String(e));
+    // do not block; we will still allow guest insert without userId below
+  }
+}
+
+
+When building insertData for story_orders:
+
+Only set userId: user.id if we have a user AND the upsert above succeeded (or you can just set it if user exists; the upsert no-ops if already there).
+
+Otherwise omit userId from insertData so we can create guest orders without FK violation.
+
+Example shape (adjust column names to your schema — e.g., formJson/payload):
+
+const insertData: any = {
+  status: "pending",          // use an allowed enum value
+  formJson: data,             // your JSONB column for the form payload
+  stripeSessionId: sessionId ?? null, // if this column exists
+  // createdAt/updatedAt ONLY if your schema does not default them
+};
+
+if (user?.id) insertData.userId = user.id;
+
+
+Keep the existing try/catch you added around the insert. No other logic changes.
+
+Report back:
+
+Imports added
+
+Lines inserted in /api/story/start
+
+Final insertData keys being used
+
+
+---
+
+### Why this works
+
+- Your Supabase auth user lives in **Supabase Auth**, but your FK targets your **app `users` table**. Upserting the app user once ensures `story_orders.user_id` always points to a real row.
+- If a buyer isn’t logged in, omitting `userId` lets you create a **guest order** (and you can attach later via your `/attach` route).
+
+---
+
+### 60-second test
+
+1) Open magic link → `/story-wizard?session_id=…`  
+2) Click **Create My Story**  
+3) Network → `POST /api/story/start`  
+   - **200** → ✅ done  
+   - **502 QUEUE_ENQUEUE_FAILED** → we’ll add a tiny retry next  
+   - **500 DB_WRITE_FAILED** with a different constraint → paste it to me (we’ll adjust `insertData` keys once)
+
+---
+
+If you prefer the absolute fastest bypass for tonight, tell the agent to **omit `userId` from `insertData`** entirely (guest mode). But the upsert is the right fix and takes the same effort.

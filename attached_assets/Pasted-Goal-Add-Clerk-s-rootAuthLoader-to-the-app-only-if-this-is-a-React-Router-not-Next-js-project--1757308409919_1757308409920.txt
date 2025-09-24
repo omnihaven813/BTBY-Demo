@@ -1,0 +1,233 @@
+Goal: Add Clerk’s rootAuthLoader() to the app only if this is a React Router (not Next.js) project, wire it into root.tsx, and keep everything reversible. Do not touch unrelated code paths. Keep it idempotent.
+
+Guardrails (do these first)
+
+Detect framework:
+
+If next.config.js or app/layout.tsx exists → STOP (this is Next.js App Router; do nothing).
+
+If react-router (v6.4+ data routers) is present in package.json → continue.
+
+Create a safety branch: git checkout -b chore/clerk-react-router-auth-setup
+
+Make backups of any file you modify with a timestamp suffix, e.g., root.tsx.bak.<ts>.
+
+Install / Verify Dependencies
+
+Ensure Clerk (React Router) and peers are installed (latest):
+
+npm i @clerk/react-router@latest
+npm i react-router@latest
+
+
+Do not downgrade React, React DOM, or Vite. If peer warnings appear, print them but do not change versions automatically.
+
+Environment Variables (placeholders only)
+
+If .env or .env.local doesn’t exist, create one with placeholders:
+
+VITE_CLERK_PUBLISHABLE_KEY=YOUR_PUBLISHABLE_KEY
+CLERK_SECRET_KEY=YOUR_SECRET_KEY
+
+
+Confirm .gitignore excludes .env*. If not, append:
+
+.env
+.env.*
+
+Project Structure Expectations
+
+Vite or similar: index.html, src/main.tsx (or .jsx), src/root.tsx (or create it).
+
+If a different structure exists, log what you find and adapt paths minimally.
+
+Add/Update src/root.tsx
+
+If src/root.tsx exists, augment it; otherwise create it using Clerk’s rootAuthLoader() pattern, preserving existing links/meta/layout.
+
+Use exactly this (tweak imports if project uses .jsx):
+
+// src/root.tsx
+import { rootAuthLoader } from '@clerk/react-router/ssr.server'
+import { isRouteErrorResponse, Links, Meta, Outlet, Scripts, ScrollRestoration } from 'react-router'
+import type { Route } from './+types/root'
+import stylesheet from './app.css?url'
+
+export async function loader(args: Route.LoaderArgs) {
+  // Expose Clerk auth state to all routes
+  return rootAuthLoader(args)
+}
+
+export const links: Route.LinksFunction = () => [
+  { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
+  { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossOrigin: 'anonymous' },
+  { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap' },
+  { rel: 'stylesheet', href: stylesheet },
+]
+
+export function Layout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <head>
+        <meta charSet="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <Meta />
+        <Links />
+      </head>
+      <body>
+        {children}
+        <ScrollRestoration />
+        <Scripts />
+      </body>
+    </html>
+  )
+}
+
+export default function App() {
+  return <Outlet />
+}
+
+export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  let message = 'Oops!'
+  let details = 'An unexpected error occurred.'
+  let stack: string | undefined
+
+  if (isRouteErrorResponse(error)) {
+    message = error.status === 404 ? '404' : 'Error'
+    details = error.status === 404 ? 'The requested page could not be found.' : error.statusText || details
+  } else if (import.meta.env.DEV && error && error instanceof Error) {
+    details = error.message
+    stack = error.stack
+  }
+
+  return (
+    <main className="pt-16 p-4 container mx-auto">
+      <h1>{message}</h1>
+      <p>{details}</p>
+      {stack && (
+        <pre className="w-full p-4 overflow-x-auto">
+          <code>{stack}</code>
+        </pre>
+      )}
+    </main>
+  )
+}
+
+
+If ./+types/root isn’t used in this project, remove that import and the Route.* types, or generate matching types per the project’s router setup.
+
+Wire the Router & Clerk Provider (client bootstrap)
+
+Open src/main.tsx (or the app’s bootstrap file). Ensure the app is wrapped with Clerk and RouterProvider. If already wrapped, don’t double-wrap; just verify.
+
+Use this template (adjust file paths as needed):
+
+// src/main.tsx
+import React from 'react'
+import ReactDOM from 'react-dom/client'
+import { ClerkProvider } from '@clerk/react-router'
+import { createBrowserRouter, RouterProvider } from 'react-router-dom'
+
+// Import your root route and other routes
+import Root, { loader as rootLoader } from './root'
+// Example child route(s) – adjust to your project
+import Home from './routes/home'
+import Protected from './routes/protected'
+
+const router = createBrowserRouter([
+  {
+    path: '/',
+    element: <Root />,
+    loader: rootLoader, // provides Clerk auth state to children
+    children: [
+      { index: true, element: <Home /> },
+      { path: 'protected', element: <Protected /> }, // you can gate this in the component
+    ],
+  },
+])
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <ClerkProvider publishableKey={import.meta.env.VITE_CLERK_PUBLISHABLE_KEY}>
+      <RouterProvider router={router} />
+    </ClerkProvider>
+  </React.StrictMode>
+)
+
+
+If ClerkProvider is already present, reuse it—do not add a second provider.
+
+Minimal Protected Route Example (non-destructive)
+
+Create src/routes/protected.tsx only if it doesn’t exist. If it exists, don’t overwrite—just ensure pattern:
+
+// src/routes/protected.tsx
+import * as React from 'react'
+import { useAuth } from '@clerk/react-router'
+
+export default function Protected() {
+  const { isSignedIn, isLoaded } = useAuth()
+  if (!isLoaded) return null
+  if (!isSignedIn) return <p>Please sign in to view this page.</p>
+  return <p>Welcome! You are signed in.</p>
+}
+
+Sign In / Sign Up (optional, only if missing)
+
+If there are no auth routes, add simple ones:
+
+// src/routes/sign-in.tsx
+import { SignIn } from '@clerk/react-router'
+export default function SignInPage() {
+  return <div style={{ maxWidth: 420, margin: '4rem auto' }}><SignIn routing="path" /></div>
+}
+
+// src/routes/sign-up.tsx
+import { SignUp } from '@clerk/react-router'
+export default function SignUpPage() {
+  return <div style={{ maxWidth: 420, margin: '4rem auto' }}><SignUp routing="path" /></div>
+}
+
+
+And register them in the router (only if not already present):
+
+{ path: 'sign-in', element: <SignInPage /> },
+{ path: 'sign-up', element: <SignUpPage /> },
+
+Do NOT do the following
+
+Do not modify or delete any Stripe/webhook code.
+
+Do not alter unrelated environment variables.
+
+Do not commit real keys. Keep placeholders only.
+
+Verification Checklist (print results)
+
+Print whether this is React Router vs Next.js.
+
+Confirm @clerk/react-router is installed.
+
+Confirm root.tsx exists and exports loader.
+
+Confirm app bootstrap wraps with ClerkProvider.
+
+Confirm VITE_CLERK_PUBLISHABLE_KEY is referenced (no hardcoded keys).
+
+Run typecheck/build: npm run build (or vite build) and report success/errors without auto-fixing.
+
+Commit & Instructions
+
+If everything compiles: git add -A && git commit -m "chore(clerk): add rootAuthLoader and wire Clerk provider (react-router)"
+
+Print:
+
+Files created/changed (with backups).
+
+Next steps for me:
+
+Add real keys to .env (not committed).
+
+Visit /sign-in and /protected to verify auth flow.
+
+If any step fails, revert changes on the branch and print a concise error summary.

@@ -1,0 +1,83 @@
+Before sending:
+- Do NOT change Stripe logic, queues, or story generation internals unless explicitly specified.
+- Only edit the files I list. Small diffs only. Comment changes (file + lines).
+- If unclear, STOP and ask.
+
+GOAL:
+Stabilize authentication and database by consolidating to Supabase-only auth, removing custom auth, and simplifying the magic link + user sync flow.
+
+CURRENT PROBLEMS:
+- Two auth systems: server/auth.ts (custom) + Supabase auth
+- Overly complex magic link/session preservation logic
+- Inconsistent client/server session state
+- Post-checkout greyed page due to bad auth sync
+- Complex DB schema with unnecessary accessTokens table
+
+IMPLEMENTATION PLAN:
+
+1. CONSOLIDATE AUTHENTICATION
+   - Delete or disable all references to custom auth in `server/auth.ts`.
+   - Keep only Supabase auth (`server/supabaseAuth.ts`, `client/src/contexts/AuthContext.tsx`).
+   - In `client/src/lib/supabase.ts`, ensure a single Supabase client instance with:
+     ```ts
+     export const supabase = createClient(
+       import.meta.env.VITE_SUPABASE_URL!,
+       import.meta.env.VITE_SUPABASE_ANON_KEY!,
+       {
+         auth: {
+           persistSession: true,
+           autoRefreshToken: true,
+           detectSessionInUrl: true,
+         },
+       }
+     );
+     ```
+   - In `AuthContext.tsx`, simplify state management:
+     * Subscribe to Supabase `onAuthStateChange`
+     * Set user session from Supabase only
+     * Remove any cookie/session sync code
+
+2. SIMPLIFY MAGIC LINK FLOW
+   - In `server/supabaseAuth.ts` and related magic link code:
+     * Remove session ID preservation logic
+     * Use the standard Supabase magic link flow:
+       - User requests link
+       - Supabase handles redirect to `/auth/callback`
+       - Callback completes session and redirects to `/library` or `/story-wizard`
+     * Ensure `/auth/callback` only:
+       - Calls `supabase.auth.exchangeCodeForSession`
+       - Stores session in Supabase client
+       - Redirects
+
+3. CLEAN UP DB SCHEMA + USER SYNC
+   - Remove `accessTokens` table and any cleanup jobs tied to it.
+   - In `shared/schema.ts`, simplify `users` to essential fields: `id`, `email`, `created_at`.
+   - Update `upsertUserWithAuth`:
+     * Check Supabase Auth user
+     * Insert or update in `users` table with Supabase id + email
+     * Use ON CONFLICT DO UPDATE to keep email synced
+   - Ensure `story_orders.user_id` always references `users.id` (the Supabase user id).
+
+4. FIX SPECIFIC BUGS
+   - Post-checkout page: ensure after Stripe success redirect, Supabase session is checked and user is authenticated before rendering UI. No greyed-out overlay.
+   - Remove redundant callback URLs; keep one `/auth/callback`.
+   - Add friendly error handling for auth failures (toast + retry).
+   - Ensure guest mode still works: allow story creation without login, but require login to save to library.
+
+5. TESTING REQUIREMENTS
+   - Magic link signup/login works reliably (send → click link → redirected, session active).
+   - Post-purchase auth state is consistent (no grey screens).
+   - Guest users can create a story and receive it by email.
+   - Logged-in users see their story library.
+
+CONSTRAINTS:
+- Keep all existing story/order data intact.
+- Maintain backward compatibility for story URLs.
+- Do not break Stripe purchase → story flow.
+- Preserve guest checkout functionality.
+
+REPORT BACK:
+- Files edited (paths + line ranges).
+- Exact changes made.
+- How the magic link flow now works step by step.
+- Confirmation that only Supabase Auth is active.

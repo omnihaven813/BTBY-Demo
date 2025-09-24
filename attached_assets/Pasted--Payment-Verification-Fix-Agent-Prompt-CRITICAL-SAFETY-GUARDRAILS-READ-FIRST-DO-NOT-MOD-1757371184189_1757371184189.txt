@@ -1,0 +1,125 @@
+
+# Payment Verification Fix - Agent Prompt
+
+## CRITICAL SAFETY GUARDRAILS - READ FIRST
+
+**DO NOT MODIFY:**
+- Database schema or migrations
+- Stripe webhook logic in `server/stripeWebhook.ts`
+- Story generation internals (`server/generateStory.ts`, `lib/legendary_character_engine.ts`)
+- Queue processing system (`server/queue/`)
+- Image generation pipeline (`server/illustrations/`)
+- Audio/TTS services (`server/audio/`, `server/elevenLabsService.ts`)
+- PDF generation (`server/pdf.ts`)
+- Core routing in `server/routes.ts` (only modify payment verification endpoints)
+
+**PRESERVE ALL EXISTING:**
+- Payment flows that currently work
+- Story creation functionality
+- Download mechanisms
+- Admin panel access
+- Authentication systems (both Supabase and any Clerk integration)
+
+## PROBLEM DIAGNOSIS
+
+**Issue:** After successful Stripe payment, users land on `/payment-confirmation?orderId=X` but get stuck at "We're having trouble verifying your purchase" with session ID `f4ef362d-267b-458f-b5c1-34c96f9b6870`.
+
+**Root Cause Analysis:**
+1. Console shows GoTrueClient repeatedly finding "no session" 
+2. Payment verification likely failing due to authentication state mismatch
+3. Order verification process may be timing out or failing silently
+
+## REQUIRED FIXES
+
+### 1. Fix Payment Confirmation Page (`client/src/pages/payment-confirmation.tsx`)
+
+**Current Issues:**
+- Authentication state not properly handled during verification
+- Error handling insufficient
+- Retry mechanism may be flawed
+
+**Required Changes:**
+- Add robust authentication check before verification attempt
+- Implement proper error logging with session details
+- Add fallback authentication flow if session is missing
+- Ensure orderId persistence through the verification flow
+
+### 2. Fix Verification Backend Logic
+
+**In `server/routes.ts` - Payment Verification Endpoint:**
+- Add detailed logging for verification failures
+- Ensure proper error responses with actionable messages
+- Validate orderId exists and is accessible
+- Check authentication state before processing
+
+**Add New Debug Endpoint:**
+- Create `/api/debug/payment-status/:orderId` for troubleshooting
+- Return detailed status without sensitive data
+- Include authentication state and order details
+
+### 3. Add Session Recovery Mechanism
+
+**Authentication Flow Fix:**
+- If user has no session but valid orderId, attempt re-authentication
+- Provide clear path to access purchased content
+- Add "Sign in to access your story" option with order linking
+
+### 4. Improve Error Handling & UX
+
+**Enhanced Error States:**
+- Replace generic "trouble verifying" with specific error messages
+- Add order status check with clear next steps
+- Provide customer support contact with session ID
+- Add "Try again" button that actually works
+
+## IMPLEMENTATION REQUIREMENTS
+
+### Phase 1: Diagnostic Enhancement
+1. Add comprehensive logging to payment verification flow
+2. Create debug endpoint to check order status
+3. Add session state logging in payment-confirmation page
+
+### Phase 2: Authentication Fix
+1. Fix session handling during payment verification
+2. Add fallback authentication for users with valid orders
+3. Ensure orderId survives authentication flow
+
+### Phase 3: UX Improvements
+1. Better error messages with actionable steps
+2. Working retry mechanism
+3. Clear path to customer support
+
+## SPECIFIC FILES TO MODIFY
+
+```
+client/src/pages/payment-confirmation.tsx - Main verification page
+server/routes.ts - Add debug endpoint, enhance verification
+client/src/lib/supabase.ts - Session handling improvements (if needed)
+```
+
+## SUCCESS CRITERIA
+
+✅ Users with valid orders can access their stories after payment
+✅ Clear error messages when verification actually fails
+✅ No false "verification trouble" errors for successful payments  
+✅ Proper session handling throughout payment flow
+✅ Debug endpoint helps troubleshoot future issues
+✅ All existing payment flows continue working
+
+## TESTING INSTRUCTIONS
+
+After implementing fixes:
+1. Complete a test purchase using Stripe test mode
+2. Verify successful redirect to payment-confirmation
+3. Confirm story access without verification errors
+4. Test debug endpoint with known order ID
+5. Verify error handling with invalid order ID
+
+## ROLLBACK PLAN
+
+If issues arise:
+- Keep backup of current payment-confirmation.tsx
+- Revert server/routes.ts changes if verification breaks
+- Disable new debug endpoint if it causes issues
+
+**FINAL INSTRUCTION:** Focus on fixing the authentication/session issues during payment verification. Do not change payment processing logic - only improve the verification and error handling flow.

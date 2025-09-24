@@ -1,0 +1,142 @@
+Before sending:
+- Do NOT change Stripe logic, queues, or story generation internals unless explicitly specified.
+- Only edit the files I list. Small diffs only. Comment changes (file + lines).
+- If unclear, STOP and ask.
+- PRESERVE all working functionality: story generation, payments, PDF creation, image processing.
+
+GOAL:
+Stabilize authentication and database by consolidating to Supabase-only auth, removing custom auth, and simplifying the magic link + user sync flow while maintaining all existing functionality.
+
+CURRENT PROBLEMS:
+- Two auth systems: server/auth.ts (custom) + Supabase auth creating conflicts
+- Overly complex magic link/session preservation logic causing failures
+- Inconsistent client/server session state leading to grey checkout pages
+- Complex DB schema with unnecessary accessTokens table causing instability
+- Multiple Supabase client instances without proper connection pooling
+- Race conditions in auth state changes
+
+IMPLEMENTATION PLAN:
+
+1. CONSOLIDATE AUTHENTICATION SYSTEMS
+   Files to edit: server/auth.ts, client/src/contexts/AuthContext.tsx, client/src/lib/supabase.ts
+
+   In server/auth.ts:
+   - Keep ONLY the getUserFromBearer() function for API compatibility
+   - Remove all custom auth logic, session management
+   - Make it a simple wrapper around Supabase auth
+   - Preserve the AuthUser type for existing code
+
+   In client/src/lib/supabase.ts:
+   - Ensure single Supabase client instance with proper config:
+     ```ts
+     export const supabase = createClient(
+       import.meta.env.VITE_SUPABASE_URL!,
+       import.meta.env.VITE_SUPABASE_ANON_KEY!,
+       {
+         auth: {
+           persistSession: true,
+           autoRefreshToken: true,
+           detectSessionInUrl: true,
+           storageKey: 'bedtime-auth'
+         },
+       }
+     );
+     ```
+
+   In client/src/contexts/AuthContext.tsx:
+   - Simplify state management to ONLY use Supabase onAuthStateChange
+   - Remove any cookie/session sync code
+   - Add proper error boundaries for auth state changes
+   - Ensure auth state is immediately available after login
+
+2. SIMPLIFY MAGIC LINK FLOW
+   Files to edit: server/supabaseAuth.ts, client/src/pages/auth/supabase-callback.tsx
+
+   In server/supabaseAuth.ts:
+   - Remove session ID preservation logic completely
+   - Simplify sendMagicLink to use standard Supabase flow:
+     ```ts
+     const redirectUrl = `${baseUrl}/auth/callback/supabase`;
+     ```
+   - Remove generateAccessToken() and validateAccessToken() functions
+   - Keep only essential functions: sendMagicLink, verifySupabaseUser, upsertUserWithAuth
+
+   In client/src/pages/auth/supabase-callback.tsx:
+   - Simplify to ONLY handle Supabase session exchange
+   - Remove all session_id parameter handling
+   - Add proper error handling and loading states
+   - Redirect to /library after successful auth, /story-wizard for new users
+
+3. CLEAN UP DATABASE SCHEMA
+   Files to edit: shared/schema.ts, server/supabaseAuth.ts
+
+   In shared/schema.ts:
+   - Remove accessTokens table completely
+   - Simplify users table to essential fields:
+     - Keep: id (as Supabase user ID), email, created_at, lastSignInAt
+     - Remove: supabaseUserId (redundant), isGuest, magicLinkSent
+   - Update all foreign key references to use users.id directly
+
+   In server/supabaseAuth.ts:
+   - Simplify upsertUserWithAuth:
+     ```ts
+     // Use Supabase user.id as primary key
+     // Simple ON CONFLICT DO UPDATE for email sync
+     // Remove guest/session logic
+     ```
+
+4. FIX CONNECTION MANAGEMENT
+   Files to edit: server/supabaseAdmin.ts, server/db.ts
+
+   In server/supabaseAdmin.ts:
+   - Create single admin client instance
+   - Add connection pooling configuration
+   - Add proper error handling and reconnection logic
+
+   In server/db.ts:
+   - Ensure single database connection pool
+   - Add connection health checks
+   - Implement proper cleanup on shutdown
+
+5. RESOLVE POST-CHECKOUT GREY PAGE
+   Files to edit: client/src/pages/post-checkout.tsx, client/src/pages/success.tsx
+
+   - Ensure after Stripe success redirect, check Supabase session BEFORE rendering UI
+   - Add loading states during auth check
+   - Remove any grey overlay when user is authenticated
+   - Proper error states for auth failures
+
+6. ADD GUARDRAILS FOR EXISTING FUNCTIONALITY
+   Files to edit: server/routes.ts, server/generateStory.ts
+
+   - Maintain backward compatibility for all story endpoints
+   - Preserve guest story access for existing URLs
+   - Keep all Stripe webhook handling intact
+   - Maintain PDF generation and email delivery
+   - Preserve image processing and queue workers
+
+TESTING REQUIREMENTS:
+After implementation, verify:
+1. Existing story URLs still work (guest access)
+2. Magic link auth works without session preservation
+3. Post-checkout page shows authenticated state
+4. Library shows user's stories after login
+5. Story generation/PDF/images still work
+6. Stripe payments and webhooks unaffected
+7. No console errors in auth flow
+
+ROLLBACK PLAN:
+If issues occur:
+1. Revert server/auth.ts to current version
+2. Keep Supabase auth disabled via environment variable
+3. All story functionality should continue working
+
+CRITICAL SUCCESS CRITERIA:
+✅ Single auth system (Supabase only)
+✅ Standard magic link flow (no session preservation)  
+✅ Clean database schema (no accessTokens)
+✅ Fixed post-checkout authentication
+✅ Reliable client/server auth sync
+✅ ALL existing functionality preserved
+✅ No breaking changes to story generation
+✅ No breaking changes to payments

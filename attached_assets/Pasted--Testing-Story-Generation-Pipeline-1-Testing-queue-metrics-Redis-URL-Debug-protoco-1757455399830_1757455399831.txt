@@ -1,0 +1,143 @@
+🧪 Testing Story Generation Pipeline...
+
+1. Testing queue metrics...
+🔍 Redis URL Debug: {
+  protocol: 'rediss:',
+  hostname: 'sure-swift-35936.upstash.io',
+  port: '6379',
+  username: 'default',
+  hasPassword: true
+}
+✅ Redis connected successfully
+✅ Queue metrics: {
+  waiting: 0,
+  active: 1,
+  completed: 7,
+  failed: 3,
+  total: 11,
+  redisAvailable: true
+}
+
+2. Testing story job enqueue...
+[Queue Service] Enqueued story generation job 44 for order test-story-1757455364704
+✅ Story job enqueued with ID: 44
+
+3. Testing job status...
+✅ Job status (attempt 1): {
+  id: '44',
+  status: 'active',
+  progress: 0,
+  failedReason: undefined,
+  finishedOn: undefined,
+  processedOn: 1757455364769,
+  data: {
+    orderId: 'test-story-1757455364704',
+    storyOrder: {
+      id: 'test-story-1757455364704',
+      childName: 'Alex',
+      age: 6,
+      interests: 'dinosaurs and space adventures',
+      storyType: 'adventure',
+      priority: 1
+    },
+    mode: 'full'
+  }
+}
+⏳ Waiting 2 seconds before next check...
+✅ Job status (attempt 2): {
+  id: '44',
+  status: 'active',
+  progress: { stage: 'story_generation', message: 'Generating story content...' },
+  failedReason: undefined,
+  finishedOn: undefined,
+  processedOn: 1757455364769,
+  data: {
+    orderId: 'test-story-1757455364704',
+    storyOrder: {
+      id: 'test-story-1757455364704',
+      childName: 'Alex',
+      age: 6,
+      interests: 'dinosaurs and space adventures',
+      storyType: 'adventure',
+      priority: 1
+    },
+    mode: 'full'
+  }
+}
+⏳ Waiting 2 seconds before next check...
+✅ Job status (attempt 3): {
+  id: '44',
+  status: 'active',
+  progress: { stage: 'story_generation', message: 'Generating story content...' },
+  failedReason: undefined,
+  finishedOn: undefined,
+  processedOn: 1757455364769,
+  data: {
+    orderId: 'test-story-1757455364704',
+    storyOrder: {
+      id: 'test-story-1757455364704',
+      childName: 'Alex',
+      age: 6,
+      interests: 'dinosaurs and space adventures',
+      storyType: 'adventure',
+      priority: 1
+    },
+    mode: 'full'
+  }
+}
+⏳ Waiting 2 seconds before next check...
+✅ Job status (attempt 4): {
+  id: '44',
+  status: 'active',
+  progress: { stage: 'story_generation', message: 'Generating story content...' },
+  failedReason: undefined,
+  finishedOn: undefined,
+  processedOn: 1757455364769,
+  data: {
+    orderId: 'test-story-1757455364704',
+    storyOrder: {
+      id: 'test-story-1757455364704',
+      childName: 'Alex',
+      age: 6,
+      interests: 'dinosaurs and space adventures',
+      storyType: 'adventure',
+      priority: 1
+    },
+    mode: 'full'
+  }
+}
+⏳ Waiting 2 seconds before next check...
+✅ Job status (attempt 5): {
+  id: '44',
+  status: 'active',
+  progress: { stage: 'story_generation', message: 'Generating story content...' },
+  failedReason: undefined,
+  finishedOn: undefined,
+  processedOn: 1757455364769,
+  data: {
+    orderId: 'test-story-1757455364704',
+    storyOrder: {
+      id: 'test-story-1757455364704',
+      childName: 'Alex',
+      age: 6,
+      interests: 'dinosaurs and space adventures',
+      storyType: 'adventure',
+      priority: 1
+    },
+    mode: 'full'
+  }
+}
+
+4. Final queue metrics...
+✅ Final metrics: {
+  waiting: 0,
+  active: 2,
+  completed: 7,
+  failed: 3,
+  total: 12,
+  redisAvailable: true
+}
+
+🎉 Story generation test completed successfully!
+
+🏁 Story generation test complete
